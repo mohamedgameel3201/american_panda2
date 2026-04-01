@@ -311,11 +311,12 @@ class _MainDrawerState extends State<MainDrawer> {
                             }
                           }),
 
-                          menuItem(appText.subscription, AppAssets.subscriptionSvg, () {
-                            if (hasAccess(canRedirect: true)) {
-                              nextRoute(SubscriptionPage.pageName);
-                            }
-                          }),
+                       if (PublicData.apiConfigData?['show_subscription_menu'] ?? true)
+  menuItem(appText.subscription, AppAssets.subscriptionSvg, () {
+    if (hasAccess(canRedirect: true)) {
+      nextRoute(SubscriptionPage.pageName);
+    }
+  }),
 
                           menuItem(appText.support, AppAssets.supportSvg, () {
                             if (hasAccess(canRedirect: true)) {

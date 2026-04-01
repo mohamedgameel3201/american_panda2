@@ -2,164 +2,121 @@ import UIKit
 import Flutter
 
 @UIApplicationMain
-@objc class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
+@objc class AppDelegate: FlutterAppDelegate {
 
-  private var eventSink: FlutterEventSink?
-  private var captureObserver: NSKeyValueObservation?
-
-  // Overlay black view (للـ App Switcher + أثناء التسجيل)
-  private var privacyView: UIView?
-
-  // Track capture state
-  private var isCapturedNow: Bool = false
+  private let recordingOverlayTag = 987655
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
 
-    // لازم نجيب FlutterViewController بشكل آمن
-    guard let controller = window?.rootViewController as? FlutterViewController else {
-      return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    GeneratedPluginRegistrant.register(with: self)
+    let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+
+    // بعد ما Flutter يجهز الـ window
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+
+      // ابدأ مراقبة تسجيل الشاشة
+      self.startScreenRecordingDetection()
+
+      // لو التسجيل شغال بالفعل وقت فتح التطبيق
+      self.updateRecordingProtectionOverlay()
     }
 
-    // Events channel
-    let events = FlutterEventChannel(
-      name: "screen_guard/events",
-      binaryMessenger: controller.binaryMessenger
-    )
-    events.setStreamHandler(self)
+    return result
+  }
 
-    // Methods channel (اختياري)
-    let methods = FlutterMethodChannel(
-      name: "screen_guard/methods",
-      binaryMessenger: controller.binaryMessenger
-    )
-    methods.setMethodCallHandler { [weak self] call, result in
-      switch call.method {
-      case "enableSecure":
-        // iOS مفيش منع Screenshot رسمي، لكن نقدر نغطي عند اللزوم
-        result(true)
-      case "disableSecure":
-        // تقدر تفك الغطاء لو حابب
-        self?.hidePrivacyView()
-        result(true)
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
+  // MARK: - Screen Recording Detection
 
-    // مراقبة Screen Recording / Mirroring
-    captureObserver = UIScreen.main.observe(\.isCaptured, options: [.initial, .new]) { [weak self] screen, _ in
-      self?.handleCaptureChanged(isCaptured: screen.isCaptured)
-    }
-
-    // رصد Screenshot (ملاحظة: بيحصل بعد أخذ الصورة، iOS لا يمنعها رسميًا)
+  private func startScreenRecordingDetection() {
     NotificationCenter.default.addObserver(
       self,
-      selector: #selector(userDidTakeScreenshot),
-      name: UIApplication.userDidTakeScreenshotNotification,
+      selector: #selector(screenRecordingStatusChanged),
+      name: UIScreen.capturedDidChangeNotification,
       object: nil
     )
-
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  // ✅ حماية Snapshot بتاع App Switcher
+  @objc private func screenRecordingStatusChanged() {
+    updateRecordingProtectionOverlay()
+  }
+
+  private func updateRecordingProtectionOverlay() {
+    if UIScreen.main.isCaptured {
+      // ✅ التسجيل شغال → غطي المحتوى بسواد
+      showRecordingOverlay()
+    } else {
+      // ✅ التسجيل وقف → شيل الغطاء
+      hideRecordingOverlay()
+    }
+  }
+
+  private func showRecordingOverlay() {
+    guard let window = self.window else { return }
+
+    // منع التكرار
+    if window.viewWithTag(recordingOverlayTag) != nil { return }
+
+    let overlay = UIView(frame: window.bounds)
+    overlay.tag = recordingOverlayTag
+    overlay.backgroundColor = .black
+    overlay.isUserInteractionEnabled = true // يخلي المستخدم مش قادر يتفاعل مع المحتوى أثناء التسجيل
+
+    // لو عايز رسالة بدل السواد فقط، ممكن تضيف UILabel هنا (بس انت قلت أسود)
+    window.addSubview(overlay)
+    overlay.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      overlay.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+      overlay.trailingAnchor.constraint(equalTo: window.trailingAnchor),
+      overlay.topAnchor.constraint(equalTo: window.topAnchor),
+      overlay.bottomAnchor.constraint(equalTo: window.bottomAnchor),
+    ])
+  }
+
+  private func hideRecordingOverlay() {
+    guard let window = self.window else { return }
+    window.viewWithTag(recordingOverlayTag)?.removeFromSuperview()
+  }
+
+  // MARK: - App Switcher (اختياري لكن مفيد)
+  // يخفي لقطة الـ App Switcher (مش تسجيل الشاشة)
+
   override func applicationWillResignActive(_ application: UIApplication) {
-    super.applicationWillResignActive(application)
-    showPrivacyView()
+    // لو انت مش عايز تأثير على الـ App Switcher، امسح السطرين دول
+    showAppSwitcherPrivacyOverlay()
   }
 
-  // ✅ لما يرجع للتطبيق
   override func applicationDidBecomeActive(_ application: UIApplication) {
-    super.applicationDidBecomeActive(application)
-
-    // لو لسه في تسجيل شاشة، خلي الغطاء موجود
-    if UIScreen.main.isCaptured || isCapturedNow {
-      showPrivacyView()
-    } else {
-      hidePrivacyView()
-    }
+    hideAppSwitcherPrivacyOverlay()
+    // لو التسجيل شغال ورجعت للتطبيق، رجّع حماية التسجيل
+    updateRecordingProtectionOverlay()
   }
 
-  // MARK: - Capture Handling
+  private let appSwitcherOverlayTag = 987656
 
-  private func handleCaptureChanged(isCaptured: Bool) {
-    isCapturedNow = isCaptured
+  private func showAppSwitcherPrivacyOverlay() {
+    guard let window = self.window else { return }
+    if window.viewWithTag(appSwitcherOverlayTag) != nil { return }
 
-    // أثناء التسجيل/الميرور: غطي Native فوق الـ window (ده أهم تعديل)
-    if isCaptured {
-      showPrivacyView()
-    } else {
-      // لو التطبيق Active شيل الغطاء، لو مش Active سيبه يحمي الـ App Switcher
-      if UIApplication.shared.applicationState == .active {
-        hidePrivacyView()
-      }
-    }
+    let overlay = UIView(frame: window.bounds)
+    overlay.tag = appSwitcherOverlayTag
+    overlay.backgroundColor = .black
+    overlay.isUserInteractionEnabled = false
 
-    // ابعت Event لـ Flutter
-    eventSink?(["type": "capture", "captured": isCaptured])
+    window.addSubview(overlay)
+    overlay.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      overlay.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+      overlay.trailingAnchor.constraint(equalTo: window.trailingAnchor),
+      overlay.topAnchor.constraint(equalTo: window.topAnchor),
+      overlay.bottomAnchor.constraint(equalTo: window.bottomAnchor),
+    ])
   }
 
-  @objc private func userDidTakeScreenshot() {
-    eventSink?(["type": "screenshot"])
-  }
-
-  // MARK: - Privacy View (Native Overlay)
-
-  private func keyWindow() -> UIWindow? {
-    if #available(iOS 13.0, *) {
-      return UIApplication.shared.connectedScenes
-        .compactMap { $0 as? UIWindowScene }
-        .flatMap { $0.windows }
-        .first { $0.isKeyWindow }
-    } else {
-      return UIApplication.shared.windows.first { $0.isKeyWindow }
-    }
-  }
-
-  private func showPrivacyView() {
-    guard privacyView == nil, let win = keyWindow() ?? window else { return }
-
-    let v = UIView(frame: win.bounds)
-    v.backgroundColor = .black
-    v.isOpaque = true
-    v.autoresizingMask = [.flexibleWidth, .flexibleHeight] // مهم مع الدوران/تغيير المقاس
-
-    // خليها فوق كل شيء
-    win.addSubview(v)
-    privacyView = v
-  }
-
-  private func hidePrivacyView() {
-    privacyView?.removeFromSuperview()
-    privacyView = nil
-  }
-
-  deinit {
-    captureObserver?.invalidate()
-    NotificationCenter.default.removeObserver(self)
-  }
-
-  // MARK: - FlutterStreamHandler
-
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    self.eventSink = events
-    // ابعت الحالة فورًا
-    let captured = UIScreen.main.isCaptured
-    isCapturedNow = captured
-    events(["type": "capture", "captured": captured])
-
-    // لو في تسجيل وقت ما Flutter بدأ يسمع → غطي فورًا
-    if captured {
-      showPrivacyView()
-    }
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    self.eventSink = nil
-    return nil
+  private func hideAppSwitcherPrivacyOverlay() {
+    guard let window = self.window else { return }
+    window.viewWithTag(appSwitcherOverlayTag)?.removeFromSuperview()
   }
 }

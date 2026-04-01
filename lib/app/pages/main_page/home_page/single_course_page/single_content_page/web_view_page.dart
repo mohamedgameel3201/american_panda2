@@ -7,6 +7,7 @@ import 'package:webinar/common/common.dart';
 import 'package:webinar/common/components.dart';
 import 'package:webinar/common/data/app_data.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../../../common/data/app_language.dart';
 import '../../../../../../common/utils/constants.dart';
@@ -197,6 +198,41 @@ class _WebViewPageState extends State<WebViewPage> {
                     shouldOverrideUrlLoading: (controller, navigationAction) async {
                       final req = navigationAction.request;
                       final host = req.url?.uriValue?.host;
+                      final urlStr = req.url?.uriValue?.toString() ?? '';
+                      final scheme = req.url?.uriValue?.scheme ?? '';
+
+                      // ✅ Intercept Zoom deep links and open in Zoom app
+                      if (scheme == 'zoommtg' || scheme == 'zoomus' || scheme == 'zoom') {
+                        try {
+                          final uri = req.url!.uriValue;
+                          final bool canLaunch = await canLaunchUrl(uri);
+                          if (canLaunch) {
+                            await launchUrl(uri, mode: LaunchMode.externalApplication);
+                          } else {
+                            // Fallback: extract meeting ID and open zoom.us
+                            final confno = uri.queryParameters['confno'] ?? '';
+                            final pwd = uri.queryParameters['pwd'] ?? '';
+                            final fallback = Uri.parse(
+                              'https://zoom.us/wc/join/$confno${pwd.isNotEmpty ? '?pwd=$pwd' : ''}',
+                            );
+                            await launchUrl(fallback, mode: LaunchMode.externalApplication);
+                          }
+                        } catch (e) {
+                          debugPrint('Zoom launch error: \$e');
+                        }
+                        return NavigationActionPolicy.CANCEL;
+                      }
+
+                      // ✅ Intercept any zoom.us links that should open the app
+                      if (urlStr.contains('zoom.us/j/') || urlStr.contains('zoom.us/wc/join/')) {
+                        try {
+                          final uri = Uri.parse(urlStr);
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        } catch (e) {
+                          debugPrint('Zoom web launch error: \$e');
+                        }
+                        return NavigationActionPolicy.CANCEL;
+                      }
 
                       // ✅ Deep link بتاعكم
                       if (req.url?.uriValue != null) {

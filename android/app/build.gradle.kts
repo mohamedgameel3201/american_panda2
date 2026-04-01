@@ -1,7 +1,6 @@
 import java.util.Properties
 import java.io.FileInputStream
 
-
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -26,13 +25,13 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.americanpanda.app"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = "27.0.12077973"
+    compileSdk = 36
+    ndkVersion = "29.0.13113456 rc1"
 
     defaultConfig {
         applicationId = "com.americanpanda.app"
         minSdk = flutter.minSdkVersion
-        targetSdk = 35
+        targetSdk = 36
         versionCode = flutterVersionCode
         versionName = flutterVersionName
     }
@@ -46,7 +45,7 @@ android {
             storePassword = keystoreProperties["storePassword"] as String
         }
     }
-    
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
@@ -69,6 +68,7 @@ android {
 flutter {
     source = "../.."
 }
+
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.0")
     implementation("com.facebook.android:facebook-android-sdk:[8,9)")
